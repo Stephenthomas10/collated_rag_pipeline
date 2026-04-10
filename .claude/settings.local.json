@@ -1,9 +1,0 @@
-{
-  "permissions": {
-    "allow": [
-      "Bash(uv run:*)",
-      "Bash(~/.local/bin/uv run:*)",
-      "Bash(~/.local/bin/uv add:*)"
-    ]
-  }
-}

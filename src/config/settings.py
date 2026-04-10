@@ -42,7 +42,16 @@ class Settings(BaseSettings):
         description="Number of results to keep after reranking.",
     )
 
-    # ── Generation ───────────────────────────────────────────────────────────
+    # ── LLM provider ─────────────────────────────────────────────────────────
+    llm_provider: str = Field(
+        default="huggingface",
+        description=(
+            'LLM provider for generation: "huggingface" (local, no key required) '
+            'or "groq" (cloud API, requires GROQ_API_KEY).'
+        ),
+    )
+
+    # ── HuggingFace generation ────────────────────────────────────────────────
     generation_model: str = Field(
         default="google/flan-t5-small",
         description="HuggingFace model ID (causal LM or seq2seq — auto-detected).",
@@ -51,6 +60,32 @@ class Settings(BaseSettings):
         default=256,
         ge=1,
         description="Maximum number of *new* tokens the generation model may produce.",
+    )
+
+    # ── Groq ─────────────────────────────────────────────────────────────────
+    groq_api_key: str = Field(
+        default="",
+        description=(
+            "Groq API key (gsk_...). "
+            'Required when llm_provider="groq" or answer_validation_provider="groq".'
+        ),
+    )
+    groq_model: str = Field(
+        default="llama-3.1-8b-instant",
+        description="Groq model name for generation and/or validation.",
+    )
+
+    # ── Answer validation ─────────────────────────────────────────────────────
+    answer_validation_enabled: bool = Field(
+        default=False,
+        description=(
+            "When True, run an optional LLM pass after generation to verify "
+            "grounding and lightly improve readability."
+        ),
+    )
+    answer_validation_provider: str = Field(
+        default="groq",
+        description='Provider for answer validation. Currently only "groq" is supported.',
     )
 
     # ── Vector DB ────────────────────────────────────────────────────────────
@@ -88,6 +123,22 @@ class Settings(BaseSettings):
         description="Number of candidate chunks to retrieve.",
     )
 
+    # ── Query classification ──────────────────────────────────────────────────
+    query_classifier_mode: str = Field(
+        default="heuristic",
+        description='Query classification strategy. Currently only "heuristic" is supported.',
+    )
+
+    # ── Orchestration ─────────────────────────────────────────────────────────
+    graph_enabled: bool = Field(
+        default=True,
+        description=(
+            "When True, use the LangGraph orchestration pipeline for single-file "
+            "session queries (ask-file, chat-file, Streamlit UI). "
+            "When False, fall back to the inline sequential pipeline."
+        ),
+    )
+
     # ── Logging ──────────────────────────────────────────────────────────────
     log_level: str = Field(
         default="INFO",
@@ -97,6 +148,8 @@ class Settings(BaseSettings):
         default="",
         description="Optional file path for log output; empty = console only.",
     )
+
+    # ── Validators ───────────────────────────────────────────────────────────
 
     @field_validator("pdf_parser")
     @classmethod
@@ -114,6 +167,26 @@ class Settings(BaseSettings):
         if upper not in allowed:
             raise ValueError(f"log_level must be one of {allowed}, got '{v}'")
         return upper
+
+    @field_validator("llm_provider")
+    @classmethod
+    def _validate_llm_provider(cls, v: str) -> str:
+        allowed = {"huggingface", "groq"}
+        lower = v.lower()
+        if lower not in allowed:
+            raise ValueError(f"llm_provider must be one of {allowed}, got '{v}'")
+        return lower
+
+    @field_validator("answer_validation_provider")
+    @classmethod
+    def _validate_answer_validation_provider(cls, v: str) -> str:
+        allowed = {"groq"}
+        lower = v.lower()
+        if lower not in allowed:
+            raise ValueError(
+                f"answer_validation_provider must be one of {allowed}, got '{v}'"
+            )
+        return lower
 
 
 def get_settings() -> Settings:

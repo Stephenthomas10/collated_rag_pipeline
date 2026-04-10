@@ -30,16 +30,29 @@ src/
 │   └── retriever.py      Embed query → top-k vector search
 ├── reranker/
 │   └── reranker.py       CrossEncoder reranker + NoOpReranker pass-through
+├── classification/
+│   └── query_classifier.py  Heuristic classifier — generic vs document queries
+├── orchestration/
+│   └── graph.py          LangGraph StateGraph: classify→retrieve→rerank→generate→validate→tokens
 ├── generation/
-│   └── generator.py      HuggingFace text-generation pipeline
+│   ├── generator.py      HuggingFace text-generation pipeline
+│   ├── groq_generator.py Groq cloud LLM generator (chat completions API)
+│   ├── factory.py        Provider factory — make_generator() / make_validator()
+│   └── validator.py      Optional answer validation via a second Groq call
 └── utils/
-    └── logging_setup.py  Console + optional file logging
+    ├── logging_setup.py  Console + optional file logging
+    └── token_counter.py  tiktoken-based token usage (query / chunks / answer / total)
 
 tests/
-├── test_config.py        Config loading + validation
-├── test_parsers.py       Parser routing + parse output
-├── test_chunking.py      Chunking behaviour + metadata
-└── test_vectordb.py      Vector store smoke tests
+├── test_config.py           Config loading + validation
+├── test_parsers.py          Parser routing + parse output
+├── test_chunking.py         Chunking behaviour + metadata
+├── test_vectordb.py         Vector store smoke tests
+├── test_query_classifier.py Classifier coverage (75 cases)
+├── test_token_counter.py    Token counting (15 cases)
+├── test_orchestration.py    LangGraph graph nodes + routing (50+ cases)
+├── test_groq_generator.py   GroqGenerator + AnswerValidator (offline, mocked)
+└── test_generator_factory.py Factory + Settings validation
 
 notebooks/
 └── demo.ipynb            End-to-end walkthrough
@@ -56,7 +69,10 @@ notebooks/
 | Embeddings | `sentence-transformers` | HuggingFace ecosystem, easy batching |
 | Vector DB | `chromadb` | Best local DX, metadata support |
 | Reranker | `sentence-transformers` CrossEncoder | Same dep, no extra install |
-| Generation | `transformers` pipeline | Auto-detects causal LM vs seq2seq |
+| Generation (local) | `transformers` pipeline | Auto-detects causal LM vs seq2seq |
+| Generation (cloud) | `groq` SDK | Fast inference, pay-per-token, no GPU needed |
+| Orchestration | `langgraph` | Explicit node graph, easy to extend |
+| Token counting | `tiktoken` | Accurate sub-word counts (cl100k_base) |
 | CLI | `typer` | Clean, Pythonic, auto-help |
 
 ---
@@ -79,8 +95,10 @@ notebooks/
 
 ```bash
 cp .env.example .env
-# Edit .env to override model names, paths, etc.
+# Edit .env to set your provider and any API keys.
 ```
+
+> **Groq users**: add your key now — see [Choosing an LLM provider](#choosing-an-llm-provider) below.
 
 ### 4. Install dependencies
 
@@ -99,6 +117,117 @@ uv run pre-commit install
 
 Pre-commit will now run `ruff`, `black`, and file hygiene checks on every
 `git commit`.
+
+---
+
+## Choosing an LLM provider
+
+The pipeline supports two interchangeable generation backends, selected by `LLM_PROVIDER` in `.env`.
+
+### HuggingFace (default — no API key needed)
+
+Runs entirely offline on your machine.  Requires enough RAM/VRAM to load the model.
+
+```dotenv
+LLM_PROVIDER=huggingface
+GENERATION_MODEL=google/flan-t5-small   # ~300 MB, downloads on first use
+GENERATION_MAX_NEW_TOKENS=256
+```
+
+The model type (seq2seq vs causal LM) is detected automatically.  Swap to any
+HuggingFace model by changing `GENERATION_MODEL`.
+
+### Groq (cloud — fast, no GPU needed)
+
+Uses the [Groq cloud API](https://console.groq.com) for inference.
+Responses are typically faster than local generation, and no GPU is required.
+
+1. Create a free account at [console.groq.com](https://console.groq.com) and copy your API key.
+2. Set the following in `.env`:
+
+```dotenv
+LLM_PROVIDER=groq
+GROQ_API_KEY=gsk_...          # required
+GROQ_MODEL=llama-3.1-8b-instant
+```
+
+Available Groq models (as of mid-2025, check Groq's docs for current list):
+
+| Model | Notes |
+|---|---|
+| `llama-3.1-8b-instant` | Default — fast, good quality |
+| `llama-3.3-70b-versatile` | Larger, higher quality |
+| `mixtral-8x7b-32768` | Long context |
+
+### Switching providers at runtime
+
+Change `LLM_PROVIDER` (and add `GROQ_API_KEY` if switching to Groq) — no code
+changes needed.
+
+```bash
+# Use Groq for this run only (without editing .env)
+LLM_PROVIDER=groq GROQ_API_KEY=gsk_... uv run rag answer "What is ACARec?"
+```
+
+---
+
+## Answer validation (optional)
+
+When enabled, a **second LLM call** reviews the draft answer against the
+retrieved context chunks.  It removes unsupported claims and lightly improves
+readability.  The original answer is always returned if validation fails or
+returns empty — validation never silences a response.
+
+```dotenv
+ANSWER_VALIDATION_ENABLED=true
+ANSWER_VALIDATION_PROVIDER=groq    # only groq is supported today
+GROQ_API_KEY=gsk_...               # same key used for generation
+GROQ_MODEL=llama-3.1-8b-instant   # can be the same model
+```
+
+Validation adds one extra API call per query.  It is off by default
+(`ANSWER_VALIDATION_ENABLED=false`).
+
+---
+
+## LangGraph orchestration
+
+Every query flows through a compiled `StateGraph` (enabled by default via
+`GRAPH_ENABLED=true`).  The graph topology:
+
+```
+START → classify_query
+           │
+           ├─[generic]──→ answer_generic ─────────────────────────────→ compute_tokens → END
+           │
+           └─[document]─→ retrieve_chunks → rerank_chunks → generate_answer
+                                                                    │
+                                                          ┌─[validation on]─┐
+                                                          ▼                 │
+                                                    validate_answer ────────┘
+                                                          │
+                                                    compute_tokens → END
+```
+
+**Query classification** — greetings, status checks, farewells, and other
+conversational phrases are classified as *generic* and handled with a canned
+response without touching the vector index.  All other queries go through
+the full retrieval path.
+
+**Token usage** — every response includes a breakdown:
+
+```
+Tokens — query: 8 | chunks: 312 (3 chunks) | answer: 47 | total: 367
+```
+
+When Groq is the provider, `answer` tokens come from the API's reported
+`completion_tokens` (exact), not from tiktoken estimation.
+
+Disable the graph to use a simpler inline pipeline:
+
+```dotenv
+GRAPH_ENABLED=false
+```
 
 ---
 
@@ -155,12 +284,25 @@ Options:
 ### Generate a grounded answer
 
 ```bash
+# HuggingFace (default — local, downloads model on first run)
+uv run rag answer "Explain how ChromaDB stores vectors."
+
+# Groq (cloud — set LLM_PROVIDER and GROQ_API_KEY in .env first)
 uv run rag answer "Explain how ChromaDB stores vectors."
 ```
 
-> The default `google/flan-t5-small` is ~300 MB and downloads on first use.
-> Set `GENERATION_MODEL` in `.env` to any other HuggingFace model;
-> the pipeline type (causal LM vs seq2seq) is detected automatically.
+The CLI prints the provider and model used before the answer:
+
+```
+Provider : groq
+Model    : llama-3.1-8b-instant
+Validation: disabled
+```
+
+> **HuggingFace note**: the default `google/flan-t5-small` is ~300 MB and
+> downloads on first use.  Set `GENERATION_MODEL` in `.env` to any other
+> HuggingFace model; the pipeline type (causal LM vs seq2seq) is detected
+> automatically.
 
 ### Reset the vector index
 
@@ -260,20 +402,49 @@ uv run pre-commit run --all-files
 
 All settings can be set in `.env` or as environment variables.
 
+### LLM provider
+
+| Variable | Default | Description |
+|---|---|---|
+| `LLM_PROVIDER` | `huggingface` | Generator backend: `huggingface` or `groq` |
+| `GROQ_API_KEY` | _(empty)_ | Groq API key (`gsk_...`).  Required when `LLM_PROVIDER=groq` |
+| `GROQ_MODEL` | `llama-3.1-8b-instant` | Groq model identifier |
+| `GENERATION_MODEL` | `google/flan-t5-small` | HuggingFace model (causal LM or seq2seq — auto-detected) |
+| `GENERATION_MAX_NEW_TOKENS` | `256` | Max new tokens for HuggingFace generation |
+
+### Answer validation
+
+| Variable | Default | Description |
+|---|---|---|
+| `ANSWER_VALIDATION_ENABLED` | `false` | Run a second LLM call to ground-check the draft answer |
+| `ANSWER_VALIDATION_PROVIDER` | `groq` | Validation provider (only `groq` is supported) |
+
+### Orchestration
+
+| Variable | Default | Description |
+|---|---|---|
+| `GRAPH_ENABLED` | `true` | Use LangGraph StateGraph; set `false` for inline pipeline |
+| `QUERY_CLASSIFIER_MODE` | `heuristic` | Classifier strategy (only `heuristic` is supported) |
+
+### Retrieval & storage
+
 | Variable | Default | Description |
 |---|---|---|
 | `EMBEDDING_MODEL` | `sentence-transformers/all-MiniLM-L6-v2` | HuggingFace embedding model |
 | `RERANKER_MODEL` | `cross-encoder/ms-marco-MiniLM-L-6-v2` | HuggingFace cross-encoder model |
 | `RERANKER_ENABLED` | `true` | Enable/disable reranking stage |
 | `RERANKER_TOP_K` | `3` | Chunks to keep after reranking |
-| `GENERATION_MODEL` | `google/flan-t5-small` | HuggingFace model (causal LM or seq2seq — auto-detected) |
-| `GENERATION_MAX_NEW_TOKENS` | `256` | Max new tokens the generation model may produce |
 | `CHROMA_DB_PATH` | `./data/chroma_db` | ChromaDB persistence directory |
 | `CHROMA_COLLECTION_NAME` | `rag_documents` | ChromaDB collection name |
 | `PDF_PARSER` | `pymupdf4llm` | PDF strategy: `pymupdf4llm` or `pypdf` |
 | `CHUNK_SIZE` | `512` | Max characters per chunk |
 | `CHUNK_OVERLAP` | `64` | Character overlap between chunks |
 | `TOP_K` | `5` | Candidate chunks to retrieve |
+
+### Logging
+
+| Variable | Default | Description |
+|---|---|---|
 | `LOG_LEVEL` | `INFO` | Log verbosity: `DEBUG`, `INFO`, `WARNING`, `ERROR` |
 | `LOG_FILE` | _(empty)_ | Optional file path for log output |
 
@@ -300,16 +471,23 @@ give better recall at the cost of speed.
 Implement `EmbedderProtocol` from `src/embeddings/embedder.py` in a new file
 and pass it to `Retriever` in `src/main.py`.  No other layer needs to change.
 
-### Swap the generation model
+### Swap the LLM provider
+
+Change `LLM_PROVIDER` in `.env` to `groq` or `huggingface`.  When using Groq,
+set `GROQ_API_KEY` and optionally `GROQ_MODEL`.
+
+### Swap the HuggingFace generation model
 
 Change `GENERATION_MODEL` in `.env`.  For instruction-tuned models, update
 `_build_prompt` in `src/generation/generator.py` to match the model's
 expected chat template.
 
-### Add a cloud generation backend (OpenAI, Anthropic, etc.)
+### Add a new cloud generation backend (OpenAI, Anthropic, etc.)
 
-Implement `GeneratorProtocol` from `src/generation/generator.py` in a new
-file and inject it in the `answer` CLI command.
+1. Create a class in `src/generation/` that implements the `generate(query, context_chunks) → str` interface.
+2. Register it in `src/generation/factory.py` under a new provider name string.
+3. Add the provider name to the `llm_provider` validator in `src/config/settings.py`.
+4. Add a test file following the pattern of `tests/test_groq_generator.py`.
 
 ### Plug in a different vector DB (FAISS, Qdrant, Weaviate, …)
 
@@ -330,6 +508,14 @@ when CUDA is available.
 ```bash
 # Install
 uv sync
+
+# ── Provider selection ───────────────────────────────────────────────────────
+
+# Use Groq for a single command (without editing .env)
+LLM_PROVIDER=groq GROQ_API_KEY=gsk_... uv run rag answer "Summarise section 2."
+
+# Enable answer validation
+ANSWER_VALIDATION_ENABLED=true uv run rag ask-file ./report.pdf "Key findings?"
 
 # ── Multi-file persistent workflow ──────────────────────────────────────────
 
@@ -358,6 +544,8 @@ uv run rag ask-file ./report.pdf "What are the main conclusions?"
 
 # One-shot — show retrieved chunks only
 uv run rag ask-file ./data.csv "Which entry has the highest value?" --no-generate
+
+# ── Tests & tooling ──────────────────────────────────────────────────────────
 
 # Run tests
 uv run pytest

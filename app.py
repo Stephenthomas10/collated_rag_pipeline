@@ -17,6 +17,13 @@ Workflow
 5. Click **Clear session** to drop the temporary collection and upload a new
    file.
 
+New in this version
+-------------------
+- Query classification (generic / document) — generic queries bypass retrieval.
+- LangGraph orchestration (configurable via ``GRAPH_ENABLED``).
+- Token usage reporting: per-query, per-chunk, context, answer, and total.
+- Reranking status shown in the chunk expander header.
+
 All heavy state (``FileSession``, ``HuggingFaceGenerator``) lives in
 ``st.session_state`` so it persists across Streamlit re-runs within the same
 browser session without being recreated on every widget interaction.
@@ -145,79 +152,206 @@ def _index_file(uploaded_file) -> None:
 
 def _get_generator():
     """
-    Return a cached HuggingFaceGenerator. Loaded lazily on first use so the
-    embedding model can finish before the generation model starts.
+    Return a cached generator for the configured LLM provider.
+
+    Uses the factory so the correct provider (HuggingFace or Groq) is
+    selected based on ``LLM_PROVIDER`` in settings.  For HuggingFace, the
+    model is downloaded on first use (shown with a spinner); for Groq the
+    client is instantiated immediately.
     """
     if st.session_state.generator is None:
-        from src.generation.generator import HuggingFaceGenerator
+        from src.generation.factory import make_generator
 
         settings = _cached_settings()
-        with st.spinner("Loading generation model (first use only)…"):
-            st.session_state.generator = HuggingFaceGenerator(
-                settings.generation_model,
-                max_new_tokens=settings.generation_max_new_tokens,
+        provider = settings.llm_provider
+
+        if not settings.generate_mode if hasattr(settings, "generate_mode") else False:
+            return None
+
+        if provider == "groq" and not settings.groq_api_key:
+            raise ValueError(
+                "GROQ_API_KEY is not set. " "Add it to .env: GROQ_API_KEY=gsk_..."
             )
+
+        spinner_msg = (
+            "Loading generation model (first use only)…"
+            if provider == "huggingface"
+            else f"Connecting to Groq ({settings.groq_model})…"
+        )
+        with st.spinner(spinner_msg):
+            st.session_state.generator = make_generator(settings)
     return st.session_state.generator
 
 
+def _run_inline_pipeline(
+    question: str,
+    session,
+    settings,
+    generator,
+    generate_mode: bool,
+) -> dict:
+    """
+    Run the full query pipeline inline (no LangGraph).
+
+    Used when ``GRAPH_ENABLED=false``.  Produces the same result dict shape as
+    ``run_rag_graph`` so the rendering code is identical in both paths.
+    """
+    from src.classification.query_classifier import QueryClassifier, QueryType
+    from src.utils.token_counter import TokenCounter
+
+    query_type = QueryClassifier().classify(question)
+    metadata: dict = {}
+
+    if query_type == QueryType.GENERIC:
+        answer = (
+            "Hello! I'm your document assistant. "
+            "Ask me anything about your uploaded document."
+        )
+        chunks: list = []
+        metadata["retrieval_skipped"] = True
+    else:
+        try:
+            raw = session._retriever.retrieve(question)
+            top_k = settings.reranker_top_k if settings.reranker_enabled else None
+            chunks = session._reranker.rerank(question, raw, top_k=top_k)
+            metadata = {
+                "chunks_before_rerank": len(raw),
+                "chunks_after_rerank": len(chunks),
+                "reranker_used": settings.reranker_enabled,
+            }
+        except Exception as exc:
+            return {
+                "query_type": query_type.value,
+                "retrieved_chunks": [],
+                "reranked_chunks": [],
+                "answer": f"Retrieval error: {exc}",
+                "token_usage": {},
+                "metadata": {},
+            }
+
+        if generate_mode and generator is not None and chunks:
+            try:
+                answer = generator.generate(question, chunks)
+                # Optional validation pass
+                if settings.answer_validation_enabled and answer:
+                    try:
+                        from src.generation.validator import AnswerValidator
+
+                        validator = AnswerValidator(
+                            api_key=settings.groq_api_key,
+                            model=settings.groq_model,
+                        )
+                        answer = validator.validate(question, chunks, answer)
+                        metadata["validation_used"] = True
+                    except Exception as val_exc:
+                        metadata["validation_used"] = False
+                        metadata["validation_error"] = str(val_exc)
+            except Exception as exc:
+                answer = f"Generation failed: {exc}"
+        else:
+            answer = None
+
+        provider = (
+            getattr(generator, "provider", settings.llm_provider)
+            if generator
+            else settings.llm_provider
+        )
+        metadata["provider"] = provider
+
+    usage = TokenCounter().count_usage(question, chunks, answer)
+
+    return {
+        "query_type": query_type.value,
+        "retrieved_chunks": chunks,
+        "reranked_chunks": chunks,
+        "answer": answer,
+        "token_usage": {
+            "query_tokens": usage.query_tokens,
+            "chunk_token_counts": usage.chunk_token_counts,
+            "context_tokens": usage.context_tokens,
+            "answer_tokens": usage.answer_tokens,
+            "total_tokens": usage.total_tokens,
+        },
+        "metadata": metadata,
+    }
+
+
 def _ask(question: str) -> None:
-    """Retrieve, and optionally generate, an answer for *question*."""
+    """Classify, retrieve, and optionally generate an answer for *question*."""
     session = st.session_state.session
     if session is None:
         _set_status("No file indexed. Upload and index a file first.", "error")
         return
 
-    st.session_state.chat_history.append(
-        {
-            "role": "user",
-            "content": question,
-        }
-    )
+    settings = _cached_settings()
+
+    # Pre-load generator if needed (avoids spinner inside graph call)
+    generator = None
+    if st.session_state.generate_mode:
+        try:
+            generator = _get_generator()
+        except Exception as exc:
+            _set_status(f"Generation model unavailable ({exc}).", "error")
+
+    # Add user message
+    st.session_state.chat_history.append({"role": "user", "content": question})
 
     try:
-        results = session.retrieve(question)
+        if settings.graph_enabled:
+            from src.orchestration.graph import run_rag_graph
+
+            result = run_rag_graph(
+                query=question,
+                session=session,
+                settings=settings,
+                generator=generator,
+                generate_mode=st.session_state.generate_mode,
+            )
+        else:
+            result = _run_inline_pipeline(
+                question,
+                session,
+                settings,
+                generator,
+                st.session_state.generate_mode,
+            )
     except Exception as exc:
         st.session_state.chat_history.append(
             {
                 "role": "assistant",
-                "content": f"Retrieval error: {exc}",
+                "content": f"Pipeline error: {exc}",
                 "chunks": [],
+                "query_type": "unknown",
+                "token_usage": {},
+                "metadata": {},
             }
         )
-        _set_status("Retrieval failed.", "error")
+        _set_status(f"Pipeline error: {exc}", "error")
         return
 
-    if not results:
-        st.session_state.chat_history.append(
-            {
-                "role": "assistant",
-                "content": "No relevant content found in the document.",
-                "chunks": [],
-            }
-        )
-        _set_status("No relevant chunks found.", "info")
-        return
-
-    if st.session_state.generate_mode:
-        try:
-            generator = _get_generator()
-            answer = generator.generate(question, results)
-        except Exception as exc:
-            answer = f"Generation failed: {exc}"
-            _set_status("Generation failed.", "error")
-        else:
-            _set_status("Answer generated.", "success")
-    else:
-        answer = None
-        _set_status("Retrieved relevant chunks.", "success")
+    chunks = result.get("reranked_chunks") or result.get("retrieved_chunks") or []
+    answer = result.get("answer")
+    query_type = result.get("query_type", "unknown")
+    token_usage = result.get("token_usage", {})
+    metadata = result.get("metadata", {})
 
     st.session_state.chat_history.append(
         {
             "role": "assistant",
             "content": answer,
-            "chunks": results,
+            "chunks": chunks,
+            "query_type": query_type,
+            "token_usage": token_usage,
+            "metadata": metadata,
         }
     )
+
+    if query_type == "generic":
+        _set_status("Generic query answered (retrieval skipped).", "info")
+    elif answer is not None:
+        _set_status("Answer generated.", "success")
+    else:
+        _set_status("Retrieved relevant chunks.", "success")
 
 
 # ── Layout ─────────────────────────────────────────────────────────────────────
@@ -272,11 +406,39 @@ with st.sidebar:
 
     st.divider()
     st.header("Session info")
+    settings_info = _cached_settings()
+
+    # ── Provider info (always visible) ────────────────────────────────────────
+    provider = settings_info.llm_provider
+    if provider == "groq":
+        model_display = settings_info.groq_model
+        provider_label = f"groq · {model_display}"
+    else:
+        model_display = settings_info.generation_model.split("/")[-1]
+        provider_label = f"huggingface · {model_display}"
+
+    st.caption(f"Provider: **{provider_label}**")
+
+    if provider == "groq" and not settings_info.groq_api_key:
+        st.warning("⚠️ GROQ_API_KEY is not set — generation will fail.")
+
+    if settings_info.answer_validation_enabled:
+        st.caption(
+            f"Validation: **enabled** ({settings_info.answer_validation_provider})"
+        )
+
     if st.session_state.indexed_name:
+        st.divider()
         st.markdown(f"**File:** {st.session_state.indexed_name}")
         suffix = Path(st.session_state.indexed_name).suffix.lower().lstrip(".")
         st.markdown(f"**Type:** {suffix.upper()}")
         st.markdown(f"**Chunks:** {st.session_state.indexed_chunks}")
+        st.markdown(
+            f"**Reranker:** {'enabled' if settings_info.reranker_enabled else 'disabled'}"
+        )
+        st.markdown(
+            f"**Pipeline:** {'LangGraph' if settings_info.graph_enabled else 'inline'}"
+        )
     else:
         st.caption("No file indexed.")
 
@@ -320,7 +482,7 @@ else:
         )
 
     if ask_submitted and question_input.strip():
-        with st.spinner("Retrieving…"):
+        with st.spinner("Thinking…"):
             _ask(question_input.strip())
 
     for entry in reversed(st.session_state.chat_history):
@@ -331,27 +493,73 @@ else:
             with st.chat_message("assistant"):
                 chunks = entry.get("chunks", [])
                 answer = entry.get("content")
+                query_type = entry.get("query_type", "")
+                token_usage = entry.get("token_usage", {})
+                metadata = entry.get("metadata", {})
 
+                # ── Query type + provider badges ─────────────────────────────
+                badge_parts: list[str] = []
+                if query_type:
+                    badge = (
+                        ":blue[generic]"
+                        if query_type == "generic"
+                        else ":green[document]"
+                    )
+                    badge_parts.append(f"**Query type:** {badge}")
+                provider_meta = metadata.get("provider", "")
+                if provider_meta:
+                    badge_parts.append(f"**Provider:** `{provider_meta}`")
+                if metadata.get("validation_used"):
+                    badge_parts.append("**Validation:** :orange[applied]")
+                if badge_parts:
+                    st.markdown(" · ".join(badge_parts))
+
+                # ── Answer text ─────────────────────────────────────────────
                 if answer is not None:
                     st.write(answer)
 
+                # ── Token usage summary ─────────────────────────────────────
+                if token_usage:
+                    q_tok = token_usage.get("query_tokens", 0)
+                    c_tok = token_usage.get("context_tokens", 0)
+                    a_tok = token_usage.get("answer_tokens", 0)
+                    t_tok = token_usage.get("total_tokens", 0)
+                    st.caption(
+                        f"📊 Query: **{q_tok}** tokens · "
+                        f"Context: **{c_tok}** tokens · "
+                        f"Answer: **{a_tok}** tokens · "
+                        f"Total: **{t_tok}** tokens"
+                    )
+
+                # ── Retrieved chunks expander ────────────────────────────────
                 if chunks:
+                    chunk_token_counts = token_usage.get("chunk_token_counts", [])
+                    reranker_used = metadata.get("reranker_used", False)
+                    chunks_before = metadata.get("chunks_before_rerank", len(chunks))
+
+                    expander_label = f"Retrieved chunks ({len(chunks)}"
+                    if reranker_used and chunks_before > len(chunks):
+                        expander_label += f", reranked from {chunks_before}"
+                    expander_label += ")"
+
                     with st.expander(
-                        f"Retrieved chunks ({len(chunks)})",
+                        expander_label,
                         expanded=(answer is None),
                     ):
                         for i, chunk in enumerate(chunks, 1):
-                            score = chunk.get(
-                                "reranker_score",
-                                chunk.get("score", 0.0),
-                            )
+                            score = chunk.get("reranker_score", chunk.get("score", 0.0))
                             source = chunk.get("metadata", {}).get(
-                                "source_path",
-                                "unknown",
+                                "source_path", "unknown"
+                            )
+                            chunk_tokens = (
+                                chunk_token_counts[i - 1]
+                                if i - 1 < len(chunk_token_counts)
+                                else 0
                             )
                             st.markdown(
                                 f"**[{i}]** score=`{score:.4f}` · "
-                                f"source=`{Path(source).name}`"
+                                f"source=`{Path(source).name}` · "
+                                f"tokens=`{chunk_tokens}`"
                             )
                             preview = chunk["text"]
                             st.text(

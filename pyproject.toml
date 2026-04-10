@@ -20,6 +20,9 @@ dependencies = [
     "beautifulsoup4>=4.12",
     "lxml>=5.2",
     "streamlit>=1.56.0",
+    "langgraph>=0.2",
+    "tiktoken>=0.7",
+    "groq>=0.9",
 ]
 
 [dependency-groups]
