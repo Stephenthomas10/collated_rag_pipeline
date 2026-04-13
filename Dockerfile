@@ -7,11 +7,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc libpq-dev curl \
     && rm -rf /var/lib/apt/lists/*
 
+# Copy metadata files needed for package installation
+COPY pyproject.toml README.md ./
+
+# Copy source needed for editable install
+COPY app ./app
+COPY scripts ./scripts
+COPY migrations ./migrations
+COPY alembic.ini ./
+
 # Install Python deps
-COPY pyproject.toml .
 RUN pip install --no-cache-dir -e ".[dev]"
 
-# Copy application code
+# Copy the rest of the project
 COPY . .
 
 # Create non-root user
