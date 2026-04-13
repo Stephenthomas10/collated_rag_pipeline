@@ -1,0 +1,23 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(mkdir:*)",
+      "Bash(pip install:*)",
+      "Bash(python3 -m pip install -e \".[dev]\" -q)",
+      "Bash(python -m pip install -e \".[dev]\" -q)",
+      "Bash(where python:*)",
+      "Bash(ls /c/Python*)",
+      "Read(//c/Users/stephen/AppData/Local/Programs/Python//**)",
+      "Bash(/c/Users/stephen/AppData/Local/Programs/Python/Python312/python.exe -c \"import sys; print\\(sys.version\\)\")",
+      "Bash(/c/Users/stephen/AppData/Local/Programs/Python/Python312/python.exe -m pip install -e \".[dev]\" -q)",
+      "Bash(/c/Users/stephen/AppData/Local/Programs/Python/Python312/python.exe -m pytest tests/unit/guardrails/ tests/unit/agents/ -x -q --no-header)",
+      "Bash(/c/Users/stephen/AppData/Local/Programs/Python/Python312/python.exe -m mkdocs build --strict)",
+      "Bash(/c/Users/stephen/AppData/Local/Programs/Python/Python312/python.exe -c ':*)",
+      "Bash(/c/Users/stephen/AppData/Local/Programs/Python/Python312/python.exe -W ignore -c ':*)",
+      "Bash(/c/Users/stephen/AppData/Local/Programs/Python/Python312/python.exe -W ignore -m pytest tests/unit/guardrails/ tests/unit/agents/ -x -q --no-header --tb=short)",
+      "Bash(timeout 60 /c/Users/stephen/AppData/Local/Programs/Python/Python312/python.exe -W ignore::DeprecationWarning -m pytest tests/unit/guardrails/ -v --tb=short --no-header -p no:asyncio)",
+      "Bash(timeout 60 /c/Users/stephen/AppData/Local/Programs/Python/Python312/python.exe -W ignore::DeprecationWarning -m pytest tests/unit/guardrails/ tests/unit/agents/ -v --tb=short --no-header)",
+      "Bash(/c/Users/stephen/AppData/Local/Programs/Python/Python312/python.exe -W ignore::DeprecationWarning -m pytest tests/unit/guardrails/ tests/unit/agents/ -v --tb=short --no-header --no-cov)"
+    ]
+  }
+}

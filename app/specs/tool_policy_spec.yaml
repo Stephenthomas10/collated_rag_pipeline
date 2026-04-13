@@ -1,0 +1,59 @@
+# tool_policy_spec.yaml
+# ----------------------
+# Per-tool access control and rate limiting policies.
+# The agent loop checks this spec before calling any tool.
+
+version: "1.0"
+
+# Global defaults applied to all tools unless overridden
+defaults:
+  enabled: true
+  max_calls_per_run: 5      # per agent run
+  timeout_seconds: 30
+  require_tenant: false
+  log_inputs: true
+  log_outputs: false        # outputs may be large; disable by default
+
+tools:
+  sql_lookup_tool:
+    enabled: true
+    max_calls_per_run: 10
+    allowed_tenants: ["*"]   # "*" means all tenants
+    description: "Structured relational lookups against PostgreSQL"
+
+  vector_search_tool:
+    enabled: true
+    max_calls_per_run: 5
+    allowed_tenants: ["*"]
+    description: "Semantic similarity search via Turbopuffer"
+
+  graph_search_tool:
+    enabled: true
+    max_calls_per_run: 5
+    allowed_tenants: ["*"]
+    description: "Graph entity and relationship traversal via Neo4j"
+
+  hybrid_retrieval_tool:
+    enabled: true
+    max_calls_per_run: 3
+    allowed_tenants: ["*"]
+    description: "Orchestrates SQL + vector + graph in parallel"
+
+  schema_introspection_tool:
+    enabled: true
+    max_calls_per_run: 2
+    allowed_tenants: ["*"]
+    description: "Returns schema summaries for SQL, vector, and graph"
+
+  healthcheck_tool:
+    enabled: true
+    max_calls_per_run: 1
+    allowed_tenants: ["*"]
+    description: "Checks connectivity to all data sources"
+
+# Tenant-specific overrides (optional)
+tenant_overrides: {}
+  # example:
+  # restricted_tenant:
+  #   graph_search_tool:
+  #     enabled: false

@@ -1,0 +1,56 @@
+# routing_spec.yaml
+# ------------------
+# Controls how the condition-check classifier routes queries.
+# Loaded at runtime by app/specs/loader.py.
+#
+# confidence_threshold: minimum classifier confidence to accept a route;
+#   below this, the system falls back to hybrid or asks for clarification.
+
+version: "1.0"
+
+routing:
+  confidence_threshold: 0.70
+  default_route: hybrid
+  fallback_route: vector  # if classifier is uncertain but not unsafe
+
+  # Keyword-hint overrides (applied before LLM classification)
+  # These are fast pattern checks; they augment but do not replace the LLM.
+  keyword_hints:
+    sql:
+      - "how many"
+      - "count of"
+      - "list all"
+      - "when was"
+      - "who created"
+      - "show me records"
+    vector:
+      - "what is"
+      - "explain"
+      - "describe"
+      - "summarize"
+      - "tell me about"
+    graph:
+      - "related to"
+      - "connected to"
+      - "relationship between"
+      - "path from"
+      - "who knows"
+      - "linked to"
+    hybrid:
+      - "find documents about"
+      - "recent reports on"
+      - "details of"
+
+  # Query types and their primary retrieval route
+  type_to_route:
+    informational_faq: vector
+    relational_lookup: sql
+    semantic_retrieval: vector
+    graph_traversal: graph
+    hybrid: hybrid
+    unsafe: none
+    insufficient_context: none
+    needs_clarification: none
+
+  # Maximum tokens for condition-check classifier prompt
+  classifier_max_tokens: 512

@@ -1,0 +1,92 @@
+site_name: Agentic RAG
+site_description: "Production-grade Agentic RAG / ReAct system with SQL, vector, and graph retrieval"
+site_url: https://agenticrag.example.com
+repo_url: https://github.com/your-org/agentic-rag
+repo_name: agentic-rag
+
+theme:
+  name: material
+  palette:
+    - scheme: default
+      primary: indigo
+      accent: deep purple
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - scheme: slate
+      primary: indigo
+      accent: deep purple
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.expand
+    - navigation.top
+    - search.highlight
+    - search.share
+    - content.code.copy
+    - content.code.annotate
+  icon:
+    repo: fontawesome/brands/github
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          options:
+            show_source: true
+
+markdown_extensions:
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - admonition
+  - pymdownx.details
+  - tables
+  - toc:
+      permalink: true
+
+nav:
+  - Home: index.md
+  - Getting Started:
+      - Setup: setup.md
+      - Environment Variables: environment.md
+      - Local Development: local-dev.md
+      - Docker: docker.md
+  - Architecture:
+      - Overview: architecture.md
+      - Request Lifecycle: request-lifecycle.md
+      - Spec-Driven Layer: spec-driven.md
+      - Design Decisions: design-decisions.md
+  - Core Components:
+      - Agent Loop: agent-flow.md
+      - Condition-Check Routing: routing.md
+      - Guardrails: guardrails.md
+      - Tools: tools.md
+      - Retries & Resilience: retries.md
+  - Data Sources:
+      - SQL / PostgreSQL: sql.md
+      - Vector / Turbopuffer: turbopuffer.md
+      - Graph / Neo4j: neo4j.md
+      - Hybrid Retrieval: hybrid.md
+  - Observability:
+      - Langfuse (Primary): langfuse.md
+      - Opik (Optional): opik.md
+  - Schema Generation: schema-generation.md
+  - Ingestion: ingestion.md
+  - Demo Guide: demo-guide.md
+  - API Reference: api-reference.md
+  - Troubleshooting: troubleshooting.md
+  - Evaluators:
+      - Walkthrough: walkthrough-for-evaluators.md
+      - Demo Script: what-to-say-during-demo.md
+      - Known Limitations: known-limitations.md

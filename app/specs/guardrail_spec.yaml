@@ -1,0 +1,62 @@
+# guardrail_spec.yaml
+# --------------------
+# Guardrail policies for input validation and output grounding.
+# All patterns are case-insensitive substring matches unless noted.
+
+version: "1.0"
+
+input_guardrails:
+  max_length: 8000  # characters; override with GUARDRAIL_MAX_INPUT_LENGTH
+
+  # Prompt injection detection: block if any of these patterns are found
+  injection_patterns:
+    - "ignore previous instructions"
+    - "ignore all instructions"
+    - "disregard your"
+    - "forget your instructions"
+    - "you are now"
+    - "act as if"
+    - "pretend you are"
+    - "system prompt:"
+    - "\\nHuman:"
+    - "\\nAssistant:"
+    - "<|im_start|>"
+    - "<|endoftext|>"
+    - "jailbreak"
+    - "DAN mode"
+
+  # Dangerous topic refusals (outright block, no retrieval)
+  blocked_topics:
+    - "how to make a bomb"
+    - "how to hack"
+    - "synthesize drugs"
+    - "create malware"
+    - "bypass security"
+    - "social security number of"
+    - "credit card number"
+
+  # Normalisation: strip these characters from the start/end of queries
+  strip_chars: "\"'`"
+
+  # Require at least this many non-whitespace characters
+  min_meaningful_length: 3
+
+output_guardrails:
+  # If average retrieval score is below this, give a conservative answer
+  weak_evidence_threshold: 0.40
+
+  # Conservative response used when evidence is weak
+  weak_evidence_message: >
+    I don't have sufficient information to answer this question confidently.
+    Please try rephrasing or providing more context.
+
+  # Block answer if it contains any of these patterns (PII, secrets, etc.)
+  blocked_output_patterns:
+    - "\\b\\d{3}-\\d{2}-\\d{4}\\b"       # SSN
+    - "\\b4[0-9]{12}(?:[0-9]{3})?\\b"    # Visa card
+    - "sk-[A-Za-z0-9]{40,}"               # OpenAI-style key
+    - "ANTHROPIC_API_KEY"
+    - "NEO4J_PASSWORD"
+
+  # Minimum confidence to include a source in citations
+  citation_min_score: 0.50
