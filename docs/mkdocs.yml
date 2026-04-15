@@ -1,0 +1,26 @@
+site_name: Agentic RAG Demo
+site_description: Minimal ReAct agent with SQL, vector, and graph retrieval
+docs_dir: docs
+repo_url: ""
+
+theme:
+  name: material
+  palette:
+    primary: indigo
+  features:
+    - navigation.sections
+    - navigation.expand
+    - content.code.copy
+
+nav:
+  - Overview: index.md
+  - Architecture: architecture.md
+  - Setup: setup.md
+  - Environment Variables: env.md
+  - Seeding Data: seeding.md
+  - Running the API: api.md
+  - CLI Demo: cli.md
+  - Sample Queries: queries.md
+  - Troubleshooting: troubleshooting.md
+  - Observability (Opik): observability.md
+  - Limitations & Next Steps: limitations.md

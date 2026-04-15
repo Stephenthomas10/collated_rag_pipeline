@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(mkdir:*)",
+      "Bash(pip install:*)",
+      "Read(//usr/**)",
+      "Bash(command -v python)",
+      "Bash(ls /c/Python* /c/Users/stephen/AppData/Local/Programs/Python*)",
+      "Read(//c/Users/stephen/AppData/Local/Microsoft/WindowsApps/**)",
+      "Bash(where.exe python:*)",
+      "Bash(/c/Users/stephen/AppData/Local/Programs/Python/Python311/python.exe -m pip install -e '.[dev]' -q)",
+      "Bash(/c/Users/stephen/AppData/Local/Programs/Python/Python311/python.exe -m pytest tests/ -v)",
+      "Bash(/c/Users/stephen/AppData/Local/Programs/Python/Python311/python.exe -m pip install 'langsmith>=0.2.0' -q)"
+    ]
+  }
+}
